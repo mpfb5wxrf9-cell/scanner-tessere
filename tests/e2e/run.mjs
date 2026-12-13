@@ -26,7 +26,7 @@ const browser = await chromium.launch({
 
 try {
   // ---------------------------------------------------- 1. scansione dal vivo
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["camera", "clipboard-read", "clipboard-write"] });
+  const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 390, height: 844 }, permissions: ["camera", "clipboard-read", "clipboard-write"] });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -80,6 +80,55 @@ try {
   await page.setInputFiles("#fileInput", `${fx}/none.png`);
   await page.waitForFunction(() => document.getElementById("toast").textContent.includes("Nessun codice"));
   check(true, "immagine senza codici: messaggio chiaro");
+
+  // ---------------------------------------------------- 3b. cronologia
+  await page.click("#tab-history");
+  await page.waitForSelector(".hist-item");
+  const count = () => page.$$eval(".hist-item", (els) => els.length);
+  check((await count()) === 4, "cronologia: 4 scansioni salvate (fotocamera + immagini)");
+  check((await page.textContent("#histBadge")) === "4", "badge con il numero di scansioni");
+  const firstVals = await page.$$eval(".hist-value", (els) => els.map((e) => e.textContent));
+  check(firstVals[0] === "00123457" && firstVals[3] === "8001234567897", "ordinata dalla più recente");
+  await page.fill("#histSearch", "0042");
+  await page.waitForTimeout(300);
+  check((await count()) === 1, "ricerca per parte del codice");
+  await page.fill("#histSearch", "");
+  await page.waitForTimeout(300);
+
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#exportBtn")]);
+  const { readFileSync } = await import("node:fs");
+  const csvPath = `${fx}/export.csv`;
+  await download.saveAs(csvPath);
+  const csv = readFileSync(csvPath, "utf8");
+  check(/^scansioni-\d{4}-\d{2}-\d{2}\.csv$/.test(download.suggestedFilename()), "CSV: nome file con data");
+  check(csv.includes('"=""012345678905"""') && csv.includes('"=""00123457"""'), "CSV: zeri iniziali protetti");
+  check(csv.split("\r\n").filter(Boolean).length === 5, "CSV: intestazione + 4 righe");
+
+  await page.click(".hist-item >> nth=0 >> .hist-del");
+  await page.waitForTimeout(200);
+  check((await count()) === 3, "eliminazione singola");
+  await page.click("#toastAction");
+  await page.waitForTimeout(300);
+  check((await count()) === 4, "Annulla ripristina la scansione eliminata");
+
+  await page.click(".hist-item >> nth=1 >> .hist-main");
+  await page.waitForSelector("#result.open");
+  check((await page.textContent("#resCode")) === "0012abc" || (await page.textContent("#resCode")) === "012345678905", "tocco su una voce: riapre il risultato");
+  check((await page.textContent("#resWhen")).startsWith("Scansionato oggi alle"), "mostra quando è stato scansionato");
+  await page.goBack();
+  await page.waitForTimeout(400);
+  check(!(await page.isVisible("#result.open")), "tasto Indietro chiude il foglio del risultato");
+  await page.screenshot({ path: `${fx}/shot-history.png` });
+
+  await page.reload();
+  await page.click("#tab-history");
+  await page.waitForSelector(".hist-item");
+  check((await count()) === 4, "cronologia conservata dopo il ricaricamento");
+  await page.click("#clearAllBtn");
+  await page.click("#clearDialog button[value=clear]");
+  await page.waitForSelector("#histEmpty:not([hidden])");
+  check((await count()) === 0, "Cancella tutto svuota la cronologia");
+
   check(errors.length === 0, "nessun errore in console" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 

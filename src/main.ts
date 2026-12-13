@@ -5,6 +5,8 @@ import { ReadFilter } from "./filter";
 import { normalize, visibleControlChars, type ScanResult } from "./formats";
 import { asLink } from "./link";
 import { copyText } from "./clipboard";
+import { History, filterEntries, type HistoryEntry } from "./history";
+import { toCsv, csvFileName } from "./csv";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -19,11 +21,13 @@ const resultEl = $("result"), resType = $("resType"), resCode = $("resCode"), re
 const copyBtn = $<HTMLButtonElement>("copyBtn"), copyLabel = $("copyLabel");
 const shareBtn = $<HTMLButtonElement>("shareBtn"), openBtn = $<HTMLButtonElement>("openBtn");
 const linkDialog = $<HTMLDialogElement>("linkDialog"), pickDialog = $<HTMLDialogElement>("pickDialog");
-const toastEl = $("toast");
+const toastEl = $("toast"), toastText = $("toastText"), toastAction = $<HTMLButtonElement>("toastAction");
+const resWhen = $("resWhen");
 
 const camera = new Camera(video);
 const decoder = new Decoder();
 const filter = new ReadFilter();
+const history = new History();
 
 let scanning = false;      // ciclo di decodifica attivo
 let busy = false;          // un fotogramma è in decodifica
@@ -33,12 +37,26 @@ let wantCamera = false;    // l'utente ha avviato la fotocamera (per riprenderla
 
 /* ---------------------------------------------------------------- toast */
 let toastTimer = 0;
-export function toast(msg: string, ms = 2200): void {
-  toastEl.textContent = msg;
+let toastHandler: (() => void) | null = null;
+function toast(msg: string, ms = 2200, action?: { label: string; run: () => void }): void {
+  toastText.textContent = msg;
+  toastHandler = action?.run ?? null;
+  toastAction.hidden = !action;
+  if (action) toastAction.textContent = action.label;
+  toastEl.classList.toggle("has-action", !!action);
   toastEl.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.remove("show"), ms);
+  toastTimer = window.setTimeout(hideToast, ms);
 }
+function hideToast(): void {
+  toastEl.classList.remove("show");
+  toastHandler = null;
+}
+toastAction.addEventListener("click", () => {
+  const h = toastHandler;
+  hideToast();
+  h?.();
+});
 
 /* ---------------------------------------------------------------- fotocamera */
 const ERRORS: Record<CameraErrorKind, [string, string]> = {
@@ -82,7 +100,7 @@ async function startCamera(deviceId?: string): Promise<void> {
   viewport.classList.add("live");
   hint.textContent = "Tieni il codice dentro il riquadro, ben illuminato.";
   await refreshCamControls();
-  if (!resultOpen) startScanning();
+  if (!resultOpen && view === "scan") startScanning();
 }
 
 function stopCamera(): void {
@@ -182,7 +200,7 @@ async function scanFile(file: File | Blob): Promise<void> {
       toast("Nessun codice trovato nell'immagine. Prova con una foto più nitida, ravvicinata e dritta.", 4500);
       return;
     }
-    toastEl.classList.remove("show");
+    hideToast();
     if (results.length === 1) onScan(results[0], "image");
     else pickResult(results);
   } catch (e) {
@@ -230,9 +248,16 @@ document.addEventListener("drop", (e) => {
 });
 
 /* ---------------------------------------------------------------- risultato */
-function onScan(r: ScanResult, _source: "camera" | "image"): void {
+async function onScan(r: ScanResult, source: "camera" | "image"): Promise<void> {
   stopScanning();
-  showResult(r);
+  showResult(r, null);
+  try {
+    await history.add({ ...r, at: Date.now(), source });
+    historyDirty = true;
+    updateBadge();
+  } catch (e) {
+    console.error("cronologia", e);
+  }
 }
 
 function codeSizeClass(v: string): string {
@@ -242,8 +267,10 @@ function codeSizeClass(v: string): string {
   return "sm";
 }
 
-function showResult(r: ScanResult): void {
+function showResult(r: ScanResult, entry: HistoryEntry | null): void {
   current = r;
+  resWhen.hidden = !entry;
+  if (entry) resWhen.textContent = "Scansionato " + formatWhen(entry.at);
   resType.textContent = r.typeLabel;
   resCode.textContent = visibleControlChars(r.value);
   resCode.className = "code " + codeSizeClass(r.value) + (/^[\d ]+$/.test(r.value) ? " digits" : "");
@@ -261,19 +288,31 @@ function showResult(r: ScanResult): void {
   copyLabel.textContent = "Copia codice";
   copyBtn.classList.remove("done");
 
+  if (!resultOpen && !window.history.state?.sheet) window.history.pushState({ sheet: true }, "");
   resultOpen = true;
   resultEl.hidden = false;
   requestAnimationFrame(() => resultEl.classList.add("open"));
   copyBtn.focus({ preventScroll: true });
 }
 
+/** Chiusura dall'interfaccia: passa dalla cronologia del browser, così anche il tasto Indietro chiude il foglio. */
 function closeResult(): void {
+  if (!resultOpen) return;
+  if (window.history.state?.sheet) window.history.back();
+  else hideResult();
+}
+
+function hideResult(): void {
   if (!resultOpen) return;
   resultOpen = false;
   resultEl.classList.remove("open");
   setTimeout(() => { if (!resultOpen) resultEl.hidden = true; }, 220);
-  if (camera.active) startScanning();
+  if (camera.active && view === "scan") startScanning();
 }
+
+window.addEventListener("popstate", () => {
+  if (resultOpen && !window.history.state?.sheet) hideResult();
+});
 
 resultEl.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeResult));
 $("againBtn").addEventListener("click", closeResult);
@@ -325,6 +364,219 @@ linkDialog.addEventListener("close", () => {
   if (url) window.open(url.href, "_blank", "noopener,noreferrer");
 });
 
+/* ---------------------------------------------------------------- viste (Scansiona / Cronologia) */
+type View = "scan" | "history";
+let view: View = "scan";
+
+function setView(v: View): void {
+  if (v === view) return;
+  view = v;
+  $("view-scan").hidden = v !== "scan";
+  $("view-history").hidden = v !== "history";
+  document.querySelectorAll<HTMLButtonElement>(".tab").forEach((t) => {
+    if (t.dataset.view === v) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
+  });
+  window.scrollTo({ top: 0 });
+  if (v === "history") {
+    // Spegne la fotocamera mentre si consulta la cronologia (risparmio batteria).
+    const wasOn = camera.active || wantCamera;
+    stopCamera();
+    wantCamera = wasOn;
+    renderHistory();
+  } else if (wantCamera && !camera.active) {
+    startCamera(camera.deviceId ?? undefined);
+  }
+}
+document.querySelectorAll<HTMLButtonElement>(".tab").forEach((t) =>
+  t.addEventListener("click", () => setView(t.dataset.view as View)),
+);
+
+/* ---------------------------------------------------------------- cronologia */
+const histList = $("histList"), histSearch = $<HTMLInputElement>("histSearch");
+const histEmpty = $("histEmpty"), histEmptyText = $("histEmptyText"), histSummary = $("histSummary");
+const histBadge = $("histBadge"), moreBtn = $<HTMLButtonElement>("moreBtn");
+const exportBtn = $<HTMLButtonElement>("exportBtn"), clearAllBtn = $<HTMLButtonElement>("clearAllBtn");
+const clearDialog = $<HTMLDialogElement>("clearDialog");
+const PAGE = 200;
+let entries: HistoryEntry[] = [];
+let historyDirty = true;
+let shown = PAGE;
+
+const dayFmt = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const timeFmt = new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit" });
+
+function dayLabel(ts: number): string {
+  const d = new Date(ts), today = new Date();
+  const diff = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
+  if (diff === 0) return "Oggi";
+  if (diff === 1) return "Ieri";
+  const s = dayFmt.format(d);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function formatWhen(ts: number): string {
+  const day = dayLabel(ts);
+  return (day === "Oggi" || day === "Ieri" ? day.toLowerCase() : "il " + day.toLowerCase()) + " alle " + timeFmt.format(ts);
+}
+
+async function loadEntries(): Promise<void> {
+  if (!historyDirty) return;
+  entries = await history.all();
+  historyDirty = false;
+}
+
+async function updateBadge(): Promise<void> {
+  await loadEntries();
+  histBadge.hidden = entries.length === 0;
+  histBadge.textContent = entries.length > 999 ? "999+" : String(entries.length);
+}
+
+async function renderHistory(): Promise<void> {
+  await loadEntries();
+  const list = filterEntries(entries, histSearch.value);
+  const q = histSearch.value.trim();
+  histList.replaceChildren();
+  exportBtn.disabled = entries.length === 0;
+  clearAllBtn.disabled = entries.length === 0;
+  histSummary.textContent = entries.length === 0 ? "" : q
+    ? `${list.length} ${list.length === 1 ? "risultato" : "risultati"} su ${entries.length}`
+    : `${entries.length} ${entries.length === 1 ? "scansione" : "scansioni"}`;
+  histEmpty.hidden = list.length > 0;
+  histEmptyText.innerHTML = entries.length === 0
+    ? "Nessuna scansione per ora.<br>I codici che leggi compariranno qui."
+    : "Nessun risultato per questa ricerca.";
+
+  let lastDay = "";
+  const frag = document.createDocumentFragment();
+  for (const e of list.slice(0, shown)) {
+    const day = dayLabel(e.at);
+    if (day !== lastDay) {
+      const h = document.createElement("h3");
+      h.className = "hist-day";
+      h.textContent = day;
+      frag.appendChild(h);
+      lastDay = day;
+    }
+    frag.appendChild(historyItem(e));
+  }
+  histList.appendChild(frag);
+  moreBtn.hidden = list.length <= shown;
+}
+
+const ICON_1D = '<svg viewBox="0 0 24 24"><path d="M4 5v14M7 5v14M10.5 5v14M13 5v14M16.5 5v14M20 5v14"/></svg>';
+const ICON_2D = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/></svg>';
+
+function historyItem(e: HistoryEntry): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "hist-item";
+
+  const main = document.createElement("button");
+  main.type = "button";
+  main.className = "hist-main";
+  main.setAttribute("aria-label", `${e.typeLabel} ${e.value}, apri`);
+
+  const thumb = document.createElement("span");
+  thumb.className = "hist-thumb";
+  if (e.product?.status === "found" && e.product.image) {
+    const img = document.createElement("img");
+    img.src = e.product.image;
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.onerror = () => img.remove();
+    thumb.appendChild(img);
+  } else {
+    thumb.innerHTML = /QR|Matrix|Aztec|PDF|rMQR/.test(e.typeLabel) ? ICON_2D : ICON_1D;
+  }
+
+  const body = document.createElement("span");
+  body.className = "hist-body";
+  const val = document.createElement("span");
+  val.className = "hist-value";
+  val.textContent = visibleControlChars(e.value);
+  const meta = document.createElement("span");
+  meta.className = "hist-meta";
+  const name = e.product?.status === "found" ? e.product.name : "";
+  meta.textContent = [e.typeLabel, timeFmt.format(e.at), name].filter(Boolean).join(" · ");
+  body.append(val, meta);
+  main.append(thumb, body);
+  main.addEventListener("click", () => showResult(e, e));
+
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "icon-btn hist-del";
+  del.setAttribute("aria-label", "Elimina " + e.value);
+  del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+  del.addEventListener("click", async () => {
+    await history.remove(e.id);
+    historyDirty = true;
+    await renderHistory();
+    updateBadge();
+    toast("Scansione eliminata", 5000, {
+      label: "Annulla",
+      run: async () => {
+        await history.update(e); // reinserisce con lo stesso id
+        historyDirty = true;
+        await renderHistory();
+        updateBadge();
+      },
+    });
+  });
+
+  row.append(main, del);
+  return row;
+}
+
+let searchTimer = 0;
+histSearch.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => { shown = PAGE; renderHistory(); }, 120);
+});
+moreBtn.addEventListener("click", () => { shown += PAGE; renderHistory(); });
+
+clearAllBtn.addEventListener("click", () => {
+  $("clearText").textContent = `Verranno eliminate tutte le ${entries.length} scansioni salvate su questo dispositivo. L'operazione non si può annullare.`;
+  clearDialog.returnValue = "";
+  clearDialog.showModal();
+});
+clearDialog.addEventListener("close", async () => {
+  if (clearDialog.returnValue !== "clear") return;
+  await history.clear();
+  historyDirty = true;
+  histSearch.value = "";
+  await renderHistory();
+  updateBadge();
+  toast("Cronologia cancellata");
+});
+
+exportBtn.addEventListener("click", async () => {
+  await loadEntries();
+  const list = filterEntries(entries, histSearch.value);
+  if (!list.length) return;
+  const name = csvFileName();
+  const blob = new Blob([toCsv(list)], { type: "text/csv;charset=utf-8" });
+  const file = new File([blob], name, { type: "text/csv" });
+  // Sui telefoni il foglio di condivisione permette di salvare in File/Drive o inviare il CSV.
+  const touch = matchMedia("(pointer: coarse)").matches;
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      return;
+    } catch (e) {
+      if ((e as { name?: string })?.name === "AbortError") return;
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(`Esportate ${list.length} scansioni`);
+});
+
 /* ---------------------------------------------------------------- avvio */
 $("startBtn").addEventListener("click", () => startCamera());
 $("retryBtn").addEventListener("click", () => startCamera());
@@ -332,9 +584,14 @@ $("retryBtn").addEventListener("click", () => startCamera());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (camera.active) { stopCamera(); wantCamera = true; }
-  } else if (wantCamera && !camera.active) {
+  } else if (wantCamera && !camera.active && view === "scan") {
     startCamera(camera.deviceId ?? undefined);
   }
+});
+
+history.open().then(() => {
+  $("histNotice").hidden = history.persistent;
+  updateBadge();
 });
 
 // Se il permesso è già stato concesso, avvia subito la fotocamera.

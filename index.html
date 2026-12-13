@@ -68,7 +68,44 @@
           <input type="file" id="fileInput" accept="image/*" hidden />
         </div>
       </section>
+
+      <!-- ============ CRONOLOGIA ============ -->
+      <section class="view" id="view-history" aria-label="Cronologia" hidden>
+        <div class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input type="search" id="histSearch" placeholder="Cerca codice o prodotto" autocomplete="off" enterkeyhint="search" aria-label="Cerca nella cronologia" />
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-lg" id="exportBtn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 19h14"/></svg>
+            Esporta CSV
+          </button>
+          <button class="btn btn-danger btn-lg" id="clearAllBtn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+            Cancella tutto
+          </button>
+        </div>
+        <p class="notice" id="histNotice" hidden>Questo browser non permette di salvare la cronologia: le scansioni verranno perse alla chiusura.</p>
+        <p class="hist-summary" id="histSummary"></p>
+        <div class="hist-list" id="histList"></div>
+        <button class="btn btn-ghost btn-lg btn-block" id="moreBtn" type="button" hidden>Mostra altri</button>
+        <div class="empty" id="histEmpty" hidden>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 14v10l7 5"/></svg>
+          <p id="histEmptyText">Nessuna scansione per ora.<br />I codici che leggi compariranno qui.</p>
+        </div>
+      </section>
     </main>
+
+    <nav class="tabbar" aria-label="Sezioni">
+      <button class="tab" id="tab-scan" type="button" aria-current="page" data-view="scan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 8v8M10.5 8v8M14 8v8M17 8v8"/></svg>
+        <span>Scansiona</span>
+      </button>
+      <button class="tab" id="tab-history" type="button" data-view="history">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3.5 2"/></svg>
+        <span>Cronologia</span><b class="badge" id="histBadge" hidden></b>
+      </button>
+    </nav>
   </div>
 
   <!-- ============ RISULTATO ============ -->
@@ -99,6 +136,7 @@
         </button>
       </div>
       <dl class="extras" id="resExtras"></dl>
+      <p class="res-when" id="resWhen" hidden></p>
       <div class="product" id="product" hidden></div>
       <button class="btn btn-ghost btn-lg btn-block" id="againBtn" type="button">Scansiona un altro codice</button>
     </div>
@@ -131,7 +169,19 @@
     </form>
   </dialog>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <!-- ============ CONFERMA CANCELLAZIONE ============ -->
+  <dialog class="dialog" id="clearDialog" aria-labelledby="clearTitle">
+    <form method="dialog">
+      <h2 id="clearTitle">Cancellare tutta la cronologia?</h2>
+      <p id="clearText">Verranno eliminate tutte le scansioni salvate su questo dispositivo. L'operazione non si può annullare.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost btn-lg" value="cancel" type="submit">Annulla</button>
+        <button class="btn btn-primary btn-lg btn-danger-fill" value="clear" type="submit">Cancella</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
   <div class="drop-hint" id="dropHint" hidden>Rilascia l'immagine per leggerla</div>
 
   <script type="module" src="/src/main.ts"></script>
