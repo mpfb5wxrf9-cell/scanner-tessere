@@ -7,6 +7,7 @@ import { asLink } from "./link";
 import { copyText } from "./clipboard";
 import { History, filterEntries, type HistoryEntry } from "./history";
 import { toCsv, csvFileName } from "./csv";
+import { lookupProduct, type LookupOutcome } from "./product";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -22,7 +23,7 @@ const copyBtn = $<HTMLButtonElement>("copyBtn"), copyLabel = $("copyLabel");
 const shareBtn = $<HTMLButtonElement>("shareBtn"), openBtn = $<HTMLButtonElement>("openBtn");
 const linkDialog = $<HTMLDialogElement>("linkDialog"), pickDialog = $<HTMLDialogElement>("pickDialog");
 const toastEl = $("toast"), toastText = $("toastText"), toastAction = $<HTMLButtonElement>("toastAction");
-const resWhen = $("resWhen");
+const resWhen = $("resWhen"), productEl = $("product");
 
 const camera = new Camera(video);
 const decoder = new Decoder();
@@ -250,13 +251,96 @@ document.addEventListener("drop", (e) => {
 /* ---------------------------------------------------------------- risultato */
 async function onScan(r: ScanResult, source: "camera" | "image"): Promise<void> {
   stopScanning();
-  showResult(r, null);
-  try {
-    await history.add({ ...r, at: Date.now(), source });
+  const saved = history.add({ ...r, at: Date.now(), source }).catch((e) => {
+    console.error("cronologia", e);
+    return null;
+  });
+  showResult(r, null, saved);
+  if (await saved) {
     historyDirty = true;
     updateBadge();
-  } catch (e) {
-    console.error("cronologia", e);
+    if (view === "history") renderHistory();
+  }
+}
+
+/* ---------------------------------------------------------------- prodotto (Open Food Facts) */
+let lookupToken = 0;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+type ProductView = { kind: "loading" } | LookupOutcome;
+
+function renderProduct(state: ProductView, retry?: () => void): void {
+  productEl.hidden = false;
+  productEl.replaceChildren();
+  productEl.className = "product " + state.kind;
+  if (state.kind === "loading") {
+    productEl.append(el("span", "spinner"), el("p", "", "Cerco il prodotto su Open Food Facts…"));
+    return;
+  }
+  if (state.kind === "found") {
+    const p = state.info;
+    const pic = el("div", "product-pic");
+    if (p.image) {
+      const img = el("img");
+      img.src = p.image;
+      img.alt = p.name ?? "";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => { pic.classList.add("noimg"); img.remove(); };
+      pic.appendChild(img);
+    } else pic.classList.add("noimg");
+    const body = el("div", "product-body");
+    body.append(el("p", "product-name", p.name));
+    const meta = [p.brand, p.quantity].filter(Boolean).join(" · ");
+    if (meta) body.append(el("p", "product-meta", meta));
+    if (p.url) {
+      const a = el("a", "product-link", "Scheda su Open Food Facts");
+      a.href = p.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      body.append(a);
+    }
+    productEl.append(pic, body);
+    return;
+  }
+  const box = el("div", "product-body");
+  if (state.kind === "notfound") {
+    box.append(
+      el("p", "product-name", "Prodotto non trovato"),
+      el("p", "product-meta", "Questo codice non è presente nel database di Open Food Facts. Il codice letto qui sopra è comunque corretto."),
+    );
+  } else {
+    box.append(el("p", "product-name", state.message), el("p", "product-meta", "Il codice letto qui sopra resta valido."));
+    if (retry) {
+      const b = el("button", "btn btn-secondary", "Riprova la ricerca");
+      b.type = "button";
+      b.addEventListener("click", retry);
+      box.append(b);
+    }
+  }
+  productEl.append(box);
+}
+
+async function runLookup(r: ScanResult, entryP: Promise<HistoryEntry | null>): Promise<void> {
+  if (!r.gtin) return;
+  const token = ++lookupToken;
+  renderProduct({ kind: "loading" });
+  const out = await lookupProduct(r.gtin, r.value);
+  if (token !== lookupToken || current !== r) return; // l'utente è passato ad altro
+  renderProduct(out, () => runLookup(r, entryP));
+  if (out.kind === "found" || out.kind === "notfound") {
+    const entry = await entryP;
+    if (entry) {
+      entry.product = out.info;
+      await history.update(entry).catch(() => {});
+      historyDirty = true;
+      if (view === "history") renderHistory();
+    }
   }
 }
 
@@ -267,8 +351,15 @@ function codeSizeClass(v: string): string {
   return "sm";
 }
 
-function showResult(r: ScanResult, entry: HistoryEntry | null): void {
+function showResult(r: ScanResult, entry: HistoryEntry | null, saved?: Promise<HistoryEntry | null>): void {
   current = r;
+  lookupToken++;
+  productEl.hidden = true;
+  if (r.gtin) {
+    // Già cercato in passato (dalla cronologia)? Mostra il risultato salvato, altrimenti cerca.
+    if (entry?.product) renderProduct(entry.product.status === "found" ? { kind: "found", info: entry.product } : { kind: "notfound", info: entry.product });
+    else runLookup(r, saved ?? Promise.resolve(entry));
+  }
   resWhen.hidden = !entry;
   if (entry) resWhen.textContent = "Scansionato " + formatWhen(entry.at);
   resType.textContent = r.typeLabel;

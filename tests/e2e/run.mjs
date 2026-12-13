@@ -27,10 +27,26 @@ const browser = await chromium.launch({
 try {
   // ---------------------------------------------------- 1. scansione dal vivo
   const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 390, height: 844 }, permissions: ["camera", "clipboard-read", "clipboard-write"] });
+  // Open Food Facts simulato (in questo ambiente il dominio non è raggiungibile).
+  const offCalls = [];
+  let failEan8 = true;
+  const { readFileSync: rf } = await import("node:fs");
+  await ctx.route("https://world.openfoodfacts.org/**", (route) => {
+    const code = new URL(route.request().url()).pathname.split("/").pop();
+    offCalls.push(code);
+    if (code === "00123457" && failEan8) return route.abort("internetdisconnected");
+    if (code === "8001234567897" || code === "00123457") {
+      return route.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" },
+        body: JSON.stringify({ status: 1, code, product: { code, product_name_it: code === "00123457" ? "Mini snack" : "Pasta di semola", brands: "Marca Prova", quantity: "500 g", image_front_small_url: "https://images.openfoodfacts.org/images/test.png" } }) });
+    }
+    return route.fulfill({ status: 404, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({ status: 0, status_verbose: "product not found" }) });
+  });
+  await ctx.route("https://images.openfoodfacts.org/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: rf(`${fx}/upca.png`) }));
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  // I 404 / errori di rete simulati per Open Food Facts sono attesi: il browser li registra comunque.
+  page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
   await page.goto(URL_);
   // Il permesso è già concesso: la fotocamera parte da sola.
   await page.waitForSelector("#result.open", { timeout: 15000 });
@@ -39,6 +55,10 @@ try {
   await page.click("#copyBtn");
   check((await page.evaluate(() => navigator.clipboard.readText())) === "8001234567897", "Copia codice: appunti corretti");
   check(await page.isHidden("#openBtn"), "nessun pulsante Apri link per un EAN");
+  await page.waitForSelector("#product.found");
+  check((await page.textContent(".product-name")) === "Pasta di semola", "Open Food Facts: nome del prodotto");
+  check((await page.textContent(".product-meta")) === "Marca Prova · 500 g", "Open Food Facts: marca e quantità");
+  check(await page.$eval(".product-pic img", (i) => i.complete && i.naturalWidth > 0), "Open Food Facts: foto del prodotto");
   await page.screenshot({ path: `${fx}/shot-result.png` });
 
   // nessuna doppia lettura: chiudo e il codice resta inquadrato
@@ -52,6 +72,7 @@ try {
   await page.waitForSelector("#result.open");
   check((await page.textContent("#resCode")) === "https://example.com/prodotto?id=0042", "da immagine: QR con link letto");
   check(await page.isVisible("#openBtn"), "pulsante Apri link visibile");
+  check(await page.isHidden("#product"), "nessuna ricerca prodotto per un QR");
   await page.click("#openBtn");
   check((await page.textContent("#linkHost")) === "example.com", "conferma link: mostra il dominio");
   check((await page.textContent("#linkUrl")) === "https://example.com/prodotto?id=0042", "conferma link: mostra l'indirizzo completo");
@@ -66,6 +87,11 @@ try {
   await page.waitForSelector("#result.open");
   check((await page.textContent("#resCode")) === "012345678905", "UPC-A: 12 cifre con zero iniziale");
   check((await page.textContent("#resType")) === "UPC-A", "UPC-A: tipo corretto");
+  await page.waitForSelector("#product.notfound");
+  check((await page.textContent(".product-name")) === "Prodotto non trovato", "prodotto assente: messaggio chiaro");
+  check((await page.textContent("#resCode")) === "012345678905", "prodotto assente: il codice resta visibile");
+  check(offCalls.includes("0012345678905") && offCalls.includes("012345678905"), "UPC-A: cercato sia a 13 sia a 12 cifre");
+  await page.screenshot({ path: `${fx}/shot-notfound.png` });
   await page.click("#againBtn");
 
   await page.setInputFiles("#fileInput", `${fx}/multi.png`);
@@ -75,6 +101,13 @@ try {
   await page.click(".pick-item >> text=00123457");
   await page.waitForSelector("#result.open");
   check((await page.textContent("#resCode")) === "00123457", "EAN-8 con zeri iniziali");
+  await page.waitForSelector("#product.error");
+  check((await page.textContent("#product")).includes("non riuscita"), "errore di rete: messaggio e codice ancora visibile");
+  failEan8 = false;
+  await page.click("#product button");
+  await page.waitForSelector("#product.found");
+  check((await page.textContent(".product-name")) === "Mini snack", "Riprova: prodotto trovato");
+  await page.screenshot({ path: `${fx}/shot-product.png` });
   await page.click("#againBtn");
 
   await page.setInputFiles("#fileInput", `${fx}/none.png`);
@@ -89,6 +122,8 @@ try {
   check((await page.textContent("#histBadge")) === "4", "badge con il numero di scansioni");
   const firstVals = await page.$$eval(".hist-value", (els) => els.map((e) => e.textContent));
   check(firstVals[0] === "00123457" && firstVals[3] === "8001234567897", "ordinata dalla più recente");
+  const metas = await page.$$eval(".hist-meta", (els) => els.map((e) => e.textContent));
+  check(metas[0].endsWith("Mini snack") && metas[3].endsWith("Pasta di semola"), "cronologia: nome del prodotto salvato");
   await page.fill("#histSearch", "0042");
   await page.waitForTimeout(300);
   check((await count()) === 1, "ricerca per parte del codice");
@@ -103,6 +138,8 @@ try {
   check(/^scansioni-\d{4}-\d{2}-\d{2}\.csv$/.test(download.suggestedFilename()), "CSV: nome file con data");
   check(csv.includes('"=""012345678905"""') && csv.includes('"=""00123457"""'), "CSV: zeri iniziali protetti");
   check(csv.split("\r\n").filter(Boolean).length === 5, "CSV: intestazione + 4 righe");
+  check(csv.includes('"Pasta di semola";"Marca Prova"'), "CSV: nome e marca del prodotto");
+  const before = offCalls.length;
 
   await page.click(".hist-item >> nth=0 >> .hist-del");
   await page.waitForTimeout(200);
@@ -115,6 +152,8 @@ try {
   await page.waitForSelector("#result.open");
   check((await page.textContent("#resCode")) === "0012abc" || (await page.textContent("#resCode")) === "012345678905", "tocco su una voce: riapre il risultato");
   check((await page.textContent("#resWhen")).startsWith("Scansionato oggi alle"), "mostra quando è stato scansionato");
+  await page.waitForSelector("#product:not([hidden])");
+  check(offCalls.length === before, "dalla cronologia: prodotto già salvato, nessuna nuova ricerca");
   await page.goBack();
   await page.waitForTimeout(400);
   check(!(await page.isVisible("#result.open")), "tasto Indietro chiude il foglio del risultato");
