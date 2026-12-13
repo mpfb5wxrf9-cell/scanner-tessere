@@ -1,69 +1,221 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="it">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#05070d">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Scanner">
-  <title>Scanner Tessere</title>
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icon-192.png">
-  <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0d1017" media="(prefers-color-scheme: dark)" />
+  <meta name="description" content="Scanner di codici a barre e QR: legge EAN, UPC, Code 128, QR, Data Matrix e altri, anche offline." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Scanner" />
+  <title>Scanner codici</title>
+  <link rel="icon" href="/favicon-64.png" type="image/png" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-180.png" />
+  <script>
+    // Applica il tema salvato prima del primo disegno (niente lampi).
+    try { var t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
 </head>
 <body>
-  <main class="app">
-    <header class="top">
-      <div class="brand"><span class="dot" id="statusDot"></span>SCANNER<span class="thin">TESSERE</span></div>
-      <div class="status" id="statusText">In attesa</div>
+  <div class="app">
+    <header class="topbar">
+      <h1 class="brand"><span class="brand-mark" aria-hidden="true"></span>Scanner</h1>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Impostazioni">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
+      </div>
     </header>
 
-    <section class="scanner" id="scanner">
-      <video id="video" playsinline muted autoplay></video>
-      <canvas id="canvas" hidden></canvas>
+    <main class="views">
+      <!-- ============ SCANSIONE ============ -->
+      <section class="view" id="view-scan" aria-label="Scansione">
+        <div class="viewport" id="viewport">
+          <video id="video" playsinline muted autoplay></video>
+          <div class="aim" id="aim" aria-hidden="true">
+            <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
+            <span class="laser"></span>
+          </div>
 
-      <div class="frame" aria-hidden="true">
-        <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
-        <div class="scanline"></div>
+          <div class="cam-controls" id="camControls" hidden>
+            <button class="round-btn" id="torchBtn" type="button" aria-label="Torcia" aria-pressed="false" hidden>
+              <svg viewBox="0 0 24 24"><path d="M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z"/><path d="M12 13v2"/></svg>
+            </button>
+            <button class="round-btn" id="switchBtn" type="button" aria-label="Cambia fotocamera" hidden>
+              <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9 14a3 3 0 0 0 5.2 2M15 12a3 3 0 0 0-5.2-2"/><path d="M14.5 16.2V18M9.5 9.8V8"/></svg>
+            </button>
+          </div>
+
+          <div class="cam-overlay" id="camIdle">
+            <svg class="big-ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M6 14V8a2 2 0 0 1 2-2h6M34 6h6a2 2 0 0 1 2 2v6M42 34v6a2 2 0 0 1-2 2h-6M14 42H8a2 2 0 0 1-2-2v-6"/><path d="M14 16v16M19 16v16M23 16v16M28 16v16M34 16v16"/></svg>
+            <p>Inquadra un codice a barre o un QR code</p>
+            <button class="btn btn-primary btn-lg" id="startBtn" type="button">Avvia fotocamera</button>
+          </div>
+
+          <div class="cam-overlay cam-error" id="camError" hidden role="alert">
+            <svg class="big-ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h7l3-5h12l3 5h7v24H8z"/><path d="M6 6l36 36"/></svg>
+            <h2 id="camErrorTitle"></h2>
+            <div class="cam-error-text" id="camErrorText"></div>
+            <button class="btn btn-primary btn-lg" id="retryBtn" type="button">Riprova</button>
+          </div>
+        </div>
+
+        <p class="hint" id="hint">Tieni il codice dentro il riquadro, ben illuminato.</p>
+
+        <div class="actions">
+          <button class="btn btn-secondary btn-lg btn-block" id="uploadBtn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
+            Carica foto o screenshot
+          </button>
+          <input type="file" id="fileInput" accept="image/*" hidden />
+        </div>
+      </section>
+
+      <!-- ============ CRONOLOGIA ============ -->
+      <section class="view" id="view-history" aria-label="Cronologia" hidden>
+        <div class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input type="search" id="histSearch" placeholder="Cerca codice o prodotto" autocomplete="off" enterkeyhint="search" aria-label="Cerca nella cronologia" />
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-lg" id="exportBtn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 19h14"/></svg>
+            Esporta CSV
+          </button>
+          <button class="btn btn-danger btn-lg" id="clearAllBtn" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+            Cancella tutto
+          </button>
+        </div>
+        <p class="notice" id="histNotice" hidden>Questo browser non permette di salvare la cronologia: le scansioni verranno perse alla chiusura.</p>
+        <p class="hist-summary" id="histSummary"></p>
+        <div class="hist-list" id="histList"></div>
+        <button class="btn btn-ghost btn-lg btn-block" id="moreBtn" type="button" hidden>Mostra altri</button>
+        <div class="empty" id="histEmpty" hidden>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 14v10l7 5"/></svg>
+          <p id="histEmptyText">Nessuna scansione per ora.<br />I codici che leggi compariranno qui.</p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar" aria-label="Sezioni">
+      <button class="tab" id="tab-scan" type="button" aria-current="page" data-view="scan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 8v8M10.5 8v8M14 8v8M17 8v8"/></svg>
+        <span>Scansiona</span>
+      </button>
+      <button class="tab" id="tab-history" type="button" data-view="history">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3.5 2"/></svg>
+        <span>Cronologia</span><b class="badge" id="histBadge" hidden></b>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ============ RISULTATO ============ -->
+  <div class="sheet" id="result" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="resLabel">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <span class="chip" id="resType"></span>
+        <button class="icon-btn" type="button" data-close aria-label="Chiudi">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
       </div>
-
-      <div class="start" id="startPanel">
-        <div class="start-ring"></div>
-        <button class="btn-start" id="startBtn" type="button">Avvia</button>
-        <p class="hint" id="startHint">Attiva fotocamera frontale e suono</p>
+      <p class="eyebrow" id="resLabel">Codice letto</p>
+      <output class="code" id="resCode"></output>
+      <button class="btn btn-primary btn-xl btn-block" id="copyBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+        <span id="copyLabel">Copia codice</span>
+      </button>
+      <div class="btn-row">
+        <button class="btn btn-secondary btn-lg" id="shareBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+          Condividi
+        </button>
+        <button class="btn btn-secondary btn-lg" id="openBtn" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          Apri link
+        </button>
       </div>
-
-      <p class="scan-hint" id="scanHint" hidden>Avvicina il QR della tessera</p>
-    </section>
-
-    <section class="log">
-      <div class="log-head">
-        <h2>Registro <span id="logCount">0</span></h2>
-        <button class="btn-ghost" id="clearBtn" type="button">Svuota</button>
-      </div>
-      <p class="log-empty" id="logEmpty">Nessuna scansione</p>
-      <ol id="logList" class="log-list"></ol>
-    </section>
-  </main>
-
-  <div class="result" id="result" hidden>
-    <div class="result-inner">
-      <div class="badge" id="resultBadge">
-        <svg class="ico ico-ok" viewBox="0 0 52 52"><path d="M14 27 l8 8 l16 -18"/></svg>
-        <svg class="ico ico-no" viewBox="0 0 52 52"><path d="M16 16 L36 36 M36 16 L16 36"/></svg>
-      </div>
-      <h1 id="resultTitle"></h1>
-      <p id="resultMsg"></p>
-      <p class="result-code" id="resultCode"></p>
-      <div class="countdown"><span id="resultBar"></span></div>
+      <dl class="extras" id="resExtras"></dl>
+      <p class="res-when" id="resWhen" hidden></p>
+      <div class="product" id="product" hidden></div>
+      <button class="btn btn-ghost btn-lg btn-block" id="againBtn" type="button">Scansiona un altro codice</button>
     </div>
   </div>
 
-  <script src="jsQR.js"></script>
-  <script src="tessere.js"></script>
-  <script src="app.js"></script>
+  <!-- ============ CONFERMA LINK ============ -->
+  <dialog class="dialog" id="linkDialog" aria-labelledby="linkTitle">
+    <form method="dialog">
+      <h2 id="linkTitle">Aprire questo link?</h2>
+      <p>Il codice contiene questo indirizzo. Aprilo solo se ti fidi della fonte.</p>
+      <p class="url-host" id="linkHost"></p>
+      <p class="url-full" id="linkUrl"></p>
+      <p class="warn" id="linkWarn" hidden>Attenzione: il link non è protetto (http).</p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost btn-lg" value="cancel" type="submit">Annulla</button>
+        <button class="btn btn-primary btn-lg" value="open" type="submit">Apri</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ SCELTA TRA PIÙ CODICI (immagini) ============ -->
+  <dialog class="dialog" id="pickDialog" aria-labelledby="pickTitle">
+    <form method="dialog">
+      <h2 id="pickTitle">Trovati più codici</h2>
+      <p>Scegli quello che ti interessa.</p>
+      <div class="pick-list" id="pickList"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost btn-lg" value="cancel" type="submit">Annulla</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ CONFERMA CANCELLAZIONE ============ -->
+  <dialog class="dialog" id="clearDialog" aria-labelledby="clearTitle">
+    <form method="dialog">
+      <h2 id="clearTitle">Cancellare tutta la cronologia?</h2>
+      <p id="clearText">Verranno eliminate tutte le scansioni salvate su questo dispositivo. L'operazione non si può annullare.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost btn-lg" value="cancel" type="submit">Annulla</button>
+        <button class="btn btn-primary btn-lg btn-danger-fill" value="clear" type="submit">Cancella</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ IMPOSTAZIONI ============ -->
+  <dialog class="dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <form method="dialog">
+      <h2 id="settingsTitle">Impostazioni</h2>
+      <fieldset class="field">
+        <legend>Tema</legend>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="theme" value="auto" /><span>Automatico</span></label>
+          <label><input type="radio" name="theme" value="light" /><span>Chiaro</span></label>
+          <label><input type="radio" name="theme" value="dark" /><span>Scuro</span></label>
+        </div>
+      </fieldset>
+      <label class="switch-row">
+        <span>Suono alla lettura</span>
+        <input type="checkbox" id="optSound" role="switch" />
+      </label>
+      <label class="switch-row" id="vibrationRow">
+        <span>Vibrazione alla lettura<small id="vibrationNote" hidden>Non supportata da questo browser (es. iPhone)</small></span>
+        <input type="checkbox" id="optVibration" role="switch" />
+      </label>
+      <p class="about">Funziona anche offline. Solo la ricerca dei prodotti (Open Food Facts) richiede internet. Le scansioni restano su questo dispositivo.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-primary btn-lg" value="ok" type="submit">Fatto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
+  <div class="drop-hint" id="dropHint" hidden>Rilascia l'immagine per leggerla</div>
+
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
