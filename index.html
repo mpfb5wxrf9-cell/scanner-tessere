@@ -11,7 +11,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Scanner" />
   <title>Scanner codici</title>
-  <link rel="icon" href="/icon-192.png" />
+  <link rel="icon" href="/favicon-64.png" type="image/png" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <script>
     // Applica il tema salvato prima del primo disegno (niente lampi).
@@ -22,7 +23,11 @@
   <div class="app">
     <header class="topbar">
       <h1 class="brand"><span class="brand-mark" aria-hidden="true"></span>Scanner</h1>
-      <div class="topbar-actions" id="topbarActions"></div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Impostazioni">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
+      </div>
     </header>
 
     <main class="views">
@@ -53,7 +58,7 @@
           <div class="cam-overlay cam-error" id="camError" hidden role="alert">
             <svg class="big-ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h7l3-5h12l3 5h7v24H8z"/><path d="M6 6l36 36"/></svg>
             <h2 id="camErrorTitle"></h2>
-            <p id="camErrorText"></p>
+            <div class="cam-error-text" id="camErrorText"></div>
             <button class="btn btn-primary btn-lg" id="retryBtn" type="button">Riprova</button>
           </div>
         </div>
@@ -177,6 +182,33 @@
       <div class="dialog-actions">
         <button class="btn btn-ghost btn-lg" value="cancel" type="submit">Annulla</button>
         <button class="btn btn-primary btn-lg btn-danger-fill" value="clear" type="submit">Cancella</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ IMPOSTAZIONI ============ -->
+  <dialog class="dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <form method="dialog">
+      <h2 id="settingsTitle">Impostazioni</h2>
+      <fieldset class="field">
+        <legend>Tema</legend>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="theme" value="auto" /><span>Automatico</span></label>
+          <label><input type="radio" name="theme" value="light" /><span>Chiaro</span></label>
+          <label><input type="radio" name="theme" value="dark" /><span>Scuro</span></label>
+        </div>
+      </fieldset>
+      <label class="switch-row">
+        <span>Suono alla lettura</span>
+        <input type="checkbox" id="optSound" role="switch" />
+      </label>
+      <label class="switch-row" id="vibrationRow">
+        <span>Vibrazione alla lettura<small id="vibrationNote" hidden>Non supportata da questo browser (es. iPhone)</small></span>
+        <input type="checkbox" id="optVibration" role="switch" />
+      </label>
+      <p class="about">Funziona anche offline. Solo la ricerca dei prodotti (Open Food Facts) richiede internet. Le scansioni restano su questo dispositivo.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-primary btn-lg" value="ok" type="submit">Fatto</button>
       </div>
     </form>
   </dialog>

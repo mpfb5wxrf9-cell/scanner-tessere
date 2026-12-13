@@ -171,6 +171,37 @@ try {
   check(errors.length === 0, "nessun errore in console" + (errors.length ? ": " + errors.join(" | ") : ""));
   await ctx.close();
 
+  // ---------------------------------------------------- 3c. offline (PWA) e impostazioni
+  const octx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const opage = await octx.newPage();
+  await opage.goto(URL_);
+  await opage.evaluate(() => navigator.serviceWorker.ready);
+  await opage.reload(); // ora la pagina è controllata dal service worker
+  await opage.waitForFunction(() => !!navigator.serviceWorker.controller);
+  check(true, "service worker installato");
+  const manifest = await opage.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
+  check(manifest.lang === "it" && manifest.display === "standalone" && manifest.icons.length >= 2, "manifest PWA valido");
+  await octx.setOffline(true);
+  await opage.reload();
+  check((await opage.textContent(".brand")).includes("Scanner"), "offline: l'app si apre");
+  await opage.setInputFiles("#fileInput", `${fx}/upca.png`);
+  await opage.waitForSelector("#result.open", { timeout: 15000 });
+  check((await opage.textContent("#resCode")) === "012345678905", "offline: decodifica funzionante (wasm in cache)");
+  await opage.waitForSelector("#product.offline, #product.error");
+  check((await opage.textContent("#product")).includes("offline"), "offline: ricerca prodotto spiegata chiaramente");
+  await opage.screenshot({ path: `${fx}/shot-offline.png` });
+  await opage.click("#againBtn");
+
+  await opage.click("#settingsBtn");
+  await opage.click('.segmented label:has-text("Scuro") input');
+  check((await opage.getAttribute("html", "data-theme")) === "dark", "impostazioni: tema scuro");
+  await opage.screenshot({ path: `${fx}/shot-settings.png` });
+  await opage.click("#settingsDialog button[value=ok]");
+  await opage.reload();
+  check((await opage.getAttribute("html", "data-theme")) === "dark", "tema ricordato dopo il ricaricamento");
+  await opage.screenshot({ path: `${fx}/shot-dark-idle.png` });
+  await octx.close();
+
   // ---------------------------------------------------- 4. permesso negato
   // Simula il rifiuto dell'utente come fanno Safari e Chrome (NotAllowedError).
   const denied = await chromium.launch();

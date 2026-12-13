@@ -8,6 +8,8 @@ import { copyText } from "./clipboard";
 import { History, filterEntries, type HistoryEntry } from "./history";
 import { toCsv, csvFileName } from "./csv";
 import { lookupProduct, type LookupOutcome } from "./product";
+import { applyTheme, loadSettings, saveSettings, type Theme } from "./settings";
+import { beep, canVibrate, unlockAudio, vibrate } from "./feedback";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -60,23 +62,40 @@ toastAction.addEventListener("click", () => {
 });
 
 /* ---------------------------------------------------------------- fotocamera */
-const ERRORS: Record<CameraErrorKind, [string, string]> = {
-  denied: [
-    "Accesso alla fotocamera negato",
-    "Per scansionare dal vivo consenti l'uso della fotocamera. iPhone: Impostazioni › Safari › Fotocamera › Consenti (oppure tocca «aA» nella barra degli indirizzi › Impostazioni sito web). Android/Chrome: tocca il lucchetto accanto all'indirizzo › Autorizzazioni › Fotocamera › Consenti. Poi tocca «Riprova». Nel frattempo puoi caricare una foto del codice.",
-  ],
-  notfound: ["Nessuna fotocamera trovata", "Questo dispositivo non sembra avere una fotocamera disponibile. Puoi comunque caricare una foto o uno screenshot del codice."],
-  inuse: ["Fotocamera occupata", "La fotocamera è usata da un'altra app o scheda. Chiudila e tocca «Riprova»."],
-  insecure: ["Serve una connessione sicura (HTTPS)", "Il browser permette la fotocamera solo su pagine HTTPS (o su localhost). Apri l'app dal suo indirizzo https://. Puoi comunque caricare una foto del codice."],
-  unsupported: ["Fotocamera non supportata", "Questo browser non permette l'accesso alla fotocamera. Prova con Safari o Chrome aggiornati, oppure carica una foto del codice."],
-  other: ["Impossibile avviare la fotocamera", "Si è verificato un problema imprevisto. Tocca «Riprova» o carica una foto del codice."],
+type ErrorInfo = { title: string; text: string; steps?: [string, string][] };
+const ERRORS: Record<CameraErrorKind, ErrorInfo> = {
+  denied: {
+    title: "Accesso alla fotocamera negato",
+    text: "Per scansionare dal vivo serve il permesso della fotocamera:",
+    steps: [
+      ["iPhone/iPad", "tocca «aA» nella barra degli indirizzi › Impostazioni sito web › Fotocamera › Consenti (oppure Impostazioni › Safari › Fotocamera)."],
+      ["Android", "tocca il lucchetto o l'icona accanto all'indirizzo › Autorizzazioni › Fotocamera › Consenti."],
+      ["Poi", "torna qui e tocca «Riprova». Intanto puoi caricare una foto del codice."],
+    ],
+  },
+  notfound: { title: "Nessuna fotocamera trovata", text: "Questo dispositivo non sembra avere una fotocamera disponibile. Puoi comunque caricare una foto o uno screenshot del codice." },
+  inuse: { title: "Fotocamera occupata", text: "La fotocamera è usata da un'altra app o scheda. Chiudila e tocca «Riprova»." },
+  insecure: { title: "Serve una connessione sicura (HTTPS)", text: "Il browser permette la fotocamera solo su pagine https:// (o su localhost). Apri l'app dal suo indirizzo https. Puoi comunque caricare una foto del codice." },
+  unsupported: { title: "Fotocamera non disponibile", text: "Questo browser non permette l'accesso alla fotocamera. Prova con Safari o Chrome aggiornati, oppure carica una foto del codice." },
+  other: { title: "Impossibile avviare la fotocamera", text: "Si è verificato un problema imprevisto. Tocca «Riprova» o carica una foto del codice." },
 };
 
 function showCamError(kind: CameraErrorKind): void {
-  const [title, text] = ERRORS[kind];
-  camErrorTitle.textContent = title;
-  camErrorText.textContent = text;
+  const info = ERRORS[kind];
+  camErrorTitle.textContent = info.title;
+  const parts: HTMLElement[] = [el("p", "", info.text)];
+  if (info.steps) {
+    const ul = el("ul");
+    for (const [who, what] of info.steps) {
+      const li = el("li");
+      li.append(el("strong", "", who + ": "), document.createTextNode(what));
+      ul.appendChild(li);
+    }
+    parts.push(ul);
+  }
+  camErrorText.replaceChildren(...parts);
   camError.hidden = false;
+  viewport.classList.add("has-error");
   camIdle.hidden = true;
   camControls.hidden = true;
   viewport.classList.remove("live");
@@ -86,6 +105,7 @@ function showCamError(kind: CameraErrorKind): void {
 async function startCamera(deviceId?: string): Promise<void> {
   wantCamera = true;
   camError.hidden = true;
+  viewport.classList.remove("has-error");
   camIdle.hidden = true;
   viewport.classList.add("starting");
   try {
@@ -106,6 +126,7 @@ async function startCamera(deviceId?: string): Promise<void> {
 
 function stopCamera(): void {
   stopScanning();
+  keepAwake(false);
   camera.stop();
   viewport.classList.remove("live");
   camControls.hidden = true;
@@ -143,9 +164,22 @@ switchBtn.addEventListener("click", async () => {
 /* ---------------------------------------------------------------- ciclo di scansione */
 const FRAME_INTERVAL = 90; // ms tra un fotogramma e l'altro (se il precedente è già decodificato)
 
+let wakeLock: { release(): Promise<void> } | null = null;
+async function keepAwake(on: boolean): Promise<void> {
+  try {
+    if (on && !wakeLock && "wakeLock" in navigator) {
+      wakeLock = await (navigator as unknown as { wakeLock: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock.request("screen");
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch { wakeLock = null; }
+}
+
 function startScanning(): void {
   if (scanning || !camera.active) return;
   scanning = true;
+  keepAwake(true);
   filter.resume(performance.now());
   viewport.classList.add("scanning");
   loop();
@@ -251,6 +285,13 @@ document.addEventListener("drop", (e) => {
 /* ---------------------------------------------------------------- risultato */
 async function onScan(r: ScanResult, source: "camera" | "image"): Promise<void> {
   stopScanning();
+  if (settings.sound) beep();
+  if (settings.vibration) vibrate();
+  if (source === "camera") {
+    viewport.classList.remove("flash");
+    void viewport.offsetWidth; // riavvia l'animazione
+    viewport.classList.add("flash");
+  }
   const saved = history.add({ ...r, at: Date.now(), source }).catch((e) => {
     console.error("cronologia", e);
     return null;
@@ -667,6 +708,32 @@ exportBtn.addEventListener("click", async () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast(`Esportate ${list.length} scansioni`);
 });
+
+/* ---------------------------------------------------------------- impostazioni */
+const settings = loadSettings();
+applyTheme(settings.theme);
+const settingsDialog = $<HTMLDialogElement>("settingsDialog");
+const optSound = $<HTMLInputElement>("optSound"), optVibration = $<HTMLInputElement>("optVibration");
+
+$("settingsBtn").addEventListener("click", () => {
+  settingsDialog.querySelectorAll<HTMLInputElement>('input[name="theme"]').forEach((r) => (r.checked = r.value === settings.theme));
+  optSound.checked = settings.sound;
+  optVibration.checked = settings.vibration && canVibrate;
+  optVibration.disabled = !canVibrate;
+  $("vibrationNote").hidden = canVibrate;
+  settingsDialog.showModal();
+});
+settingsDialog.addEventListener("change", (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.name === "theme") { settings.theme = t.value as Theme; applyTheme(settings.theme); }
+  if (t === optSound) { settings.sound = t.checked; if (t.checked) { unlockAudio(); beep(); } }
+  if (t === optVibration) { settings.vibration = t.checked; if (t.checked) vibrate(); }
+  saveSettings(settings);
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(settings.theme));
+
+// L'audio va sbloccato con un tocco dell'utente (iOS): lo facciamo a ogni tocco finché non è attivo.
+document.addEventListener("pointerdown", unlockAudio, { capture: true, passive: true });
 
 /* ---------------------------------------------------------------- avvio */
 $("startBtn").addEventListener("click", () => startCamera());

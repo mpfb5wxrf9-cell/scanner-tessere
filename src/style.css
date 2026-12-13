@@ -459,3 +459,47 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   border: 3px solid var(--border); border-top-color: var(--accent);
   animation: spin .8s linear infinite;
 }
+
+/* ======================================================================
+   Impostazioni, errori fotocamera
+   ====================================================================== */
+.cam-error-text { max-width: 36ch; text-align: left; font-size: 15px; color: #b9c0d0; }
+.cam-error-text p { margin: 0 0 8px; }
+.cam-error-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.cam-error-text strong { color: #fff; }
+
+.field { border: 0; margin: 14px 0 6px; padding: 0; }
+.field legend { padding: 0; margin-bottom: 8px; font-weight: 650; }
+.segmented { display: flex; padding: 4px; gap: 4px; border-radius: 14px; background: var(--surface-2); }
+.segmented label { flex: 1; position: relative; }
+.segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.segmented span {
+  display: grid; place-items: center; min-height: 44px; border-radius: 11px;
+  font-weight: 650; font-size: 15px; color: var(--muted);
+}
+.segmented input:checked + span { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.segmented input:focus-visible + span { outline: 3px solid var(--accent); }
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 60px; border-bottom: 1px solid var(--border); cursor: pointer; font-weight: 600;
+}
+.switch-row span { display: flex; flex-direction: column; }
+.switch-row small { font-weight: 400; color: var(--muted); font-size: 13px; }
+.switch-row input {
+  appearance: none; -webkit-appearance: none; flex: none;
+  width: 52px; height: 32px; border-radius: 16px; margin: 0;
+  background: var(--border); position: relative; cursor: pointer; transition: background .15s;
+}
+.switch-row input::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s;
+}
+.switch-row input:checked { background: var(--ok); }
+.switch-row input:checked::after { transform: translateX(20px); }
+.switch-row input:disabled { opacity: .5; }
+.switch-row input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.about { margin: 14px 0 4px !important; font-size: 14px; }
+.viewport.has-error { aspect-ratio: auto; max-height: none; min-height: 320px; }
+.viewport.has-error .cam-error { position: relative; inset: auto; min-height: 320px; }
+.viewport.has-error video { display: none; }
+.cam-error .big-ico { width: 48px; height: 48px; }
